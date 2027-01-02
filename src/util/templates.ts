@@ -91,7 +91,7 @@ function lookupSegment(node: unknown): string | undefined {
 }
 
 const rendererGlobals = new Set(['env', 'range', 'cycler', 'joiner']);
-type RenderInputs = { vars: Record<string, unknown>; assigned?: Set<string> };
+type RenderInputs = { vars: Record<string, unknown>; assigned?: Set<string>; hasCall?: boolean };
 type ReferenceMode = 'inputs' | 'references' | RenderInputs;
 type VariableReference = { root: string; path: string; plainIterable?: boolean };
 
@@ -126,10 +126,11 @@ function isExistenceTest(node: NunjucksAstNode): boolean {
   return name === 'defined' || name === 'undefined';
 }
 
-// A later set can change an input before the next iteration. Collect targets
-// independently of lexical bindings, including assignments in conditional bodies.
-function collectSetTargets(root: NunjucksAstNode): Set<string> {
+// A set can rebind an input between iterations. Calls can change an array's
+// length even through an alias, so detect them without evaluating the template.
+function scanRenderEffects(root: NunjucksAstNode) {
   const assigned = new Set<string>();
+  let hasCall = false;
   const pending: unknown[] = [root];
   while (pending.length) {
     const node = pending.pop();
@@ -141,13 +142,15 @@ function collectSetTargets(root: NunjucksAstNode): Set<string> {
       if (node.typename === 'Set') {
         addBindingNames(assigned, node.targets);
         pending.push(node.body); // Capture bodies are absent from Set.fields.
+      } else if (node.typename === 'FunCall') {
+        hasCall = true;
       }
       for (const field of node.fields ?? []) {
         pending.push(node[field]);
       }
     }
   }
-  return assigned;
+  return { assigned, hasCall };
 }
 
 // Only read literals and direct input data. Never invoke a getter or mistake
@@ -268,7 +271,8 @@ function renderBranches(node: NunjucksAstNode, inputs: RenderInputs, scope: Set<
 
 // Check both branches unless the renderer knows the array length without iterating.
 function loopBranches(node: NunjucksAstNode, mode: ReferenceMode, scope: Set<string>) {
-  const input = typeof mode === 'object' ? knownInput(node.arr, mode, scope) : undefined;
+  const input =
+    typeof mode === 'object' && !mode.hasCall ? knownInput(node.arr, mode, scope) : undefined;
   if (!Array.isArray(input)) {
     return node;
   }
@@ -552,8 +556,8 @@ function loopReferences(template: string, mode: ReferenceMode) {
   if (hasForLoop(template)) {
     const parsed = parseNunjucksTemplate(template);
     if (parsed.ok) {
-      if (typeof mode === 'object' && template.includes('set')) {
-        return freeVariables(parsed.ast, { ...mode, assigned: collectSetTargets(parsed.ast) });
+      if (typeof mode === 'object' && (template.includes('set') || template.includes('('))) {
+        return freeVariables(parsed.ast, { ...mode, ...scanRenderEffects(parsed.ast) });
       }
       return freeVariables(parsed.ast, mode);
     }

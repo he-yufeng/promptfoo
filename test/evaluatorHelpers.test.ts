@@ -149,6 +149,31 @@ describe('rendering', () => {
   });
 
   it.each([
+    {
+      output:
+        '{{ lines.shift() }}{% for line in lines %}{{ line }}{% else %}{{ empty | trim }}{% endfor %}',
+      lines: ['H'],
+      expected: 'HE',
+    },
+    {
+      output:
+        '{% set _ = lines.push("A") %}{% for line in lines %}{{ note | trim }}{{ line }}{% else %}empty{% endfor %}',
+      lines: [],
+      expected: 'NA',
+    },
+  ])(
+    'checks both branches before a call can mutate an array in $output',
+    async ({ output, lines, expected }) => {
+      const input = [...lines];
+      expect(await render('{{ output }}', { output, lines: input })).toBe(output);
+      expect(input).toEqual(lines);
+      expect(
+        await render('{{ output }}', { output, lines: [...lines], empty: ' E ', note: ' N ' }),
+      ).toBe(expected);
+    },
+  );
+
+  it.each([
     '{% set values = ["A"] %}{% for x in values %}{{ missing | trim }}{% endfor %}',
     '{% for values in rows %}{% for x in values %}{{ missing | trim }}{% endfor %}{% endfor %}',
   ])('ignores the initial array length for a local or reassigned name in %s', async (output) => {
