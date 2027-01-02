@@ -266,6 +266,15 @@ function renderBranches(node: NunjucksAstNode, inputs: RenderInputs, scope: Set<
   return [...dependencies, body];
 }
 
+// Check both branches unless the renderer knows the array length without iterating.
+function loopBranches(node: NunjucksAstNode, mode: ReferenceMode, scope: Set<string>) {
+  const input = typeof mode === 'object' ? knownInput(node.arr, mode, scope) : undefined;
+  if (!Array.isArray(input)) {
+    return node;
+  }
+  return input.length === 0 ? { else_: node.else_ } : { body: node.body };
+}
+
 function expressionChildren(
   node: NunjucksAstNode,
   mode: ReferenceMode,
@@ -384,11 +393,14 @@ function* freeVariables(
         } else if (!scope.has(iterable)) {
           yield { root: iterable, path: iterable, plainIterable: true };
         }
-        const bodyScope = new Set(scope);
-        bodyScope.add('loop');
-        addBindingNames(bodyScope, node.name);
-        yield* visit(childrenOf(node.body), bodyScope);
-        yield* visit(node.else_);
+        const branches = loopBranches(node, mode, scope);
+        if (branches.body) {
+          const bodyScope = new Set(scope);
+          bodyScope.add('loop');
+          addBindingNames(bodyScope, node.name);
+          yield* visit(childrenOf(branches.body), bodyScope);
+        }
+        yield* visit(branches.else_);
         break;
       }
       case 'Macro':

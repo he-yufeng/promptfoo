@@ -131,6 +131,30 @@ describe('rendering', () => {
     expect(await render('Result: {{ output }}', vars)).toBe('Result: ab');
   });
 
+  it.each([
+    ['', ''],
+    ['{% else %}empty', 'empty'],
+  ])('skips dependencies of an empty array loop with %j', async (otherwise, expected) => {
+    const output = `{% for x in values %}{{ x | replace("A", replacement) }}${otherwise}{% endfor %}`;
+    expect(await render('{{ output }}', { output, values: [] })).toBe(expected);
+  });
+
+  it('checks only the active branch of a loop over a supplied array', async () => {
+    const output =
+      '{% for x in values %}{{ x | replace("A", replacement) }}{% else %}{{ fallback | trim }}{% endfor %}';
+    expect(await render('{{ output }}', { output, values: [] })).toBe(output);
+    expect(await render('{{ output }}', { output, values: [], fallback: ' B ' })).toBe('B');
+    expect(await render('{{ output }}', { output, values: ['A'] })).toBe(output);
+    expect(await render('{{ output }}', { output, values: ['A'], replacement: 'C' })).toBe('C');
+  });
+
+  it.each([
+    '{% set values = ["A"] %}{% for x in values %}{{ missing | trim }}{% endfor %}',
+    '{% for values in rows %}{% for x in values %}{{ missing | trim }}{% endfor %}{% endfor %}',
+  ])('ignores the initial array length for a local or reassigned name in %s', async (output) => {
+    expect(await render('{{ output }}', { output, values: [], rows: ['A'] })).toBe(output);
+  });
+
   it('pre-renders a variable whose template only uses Nunjucks globals', async () => {
     const vars = { output: '{{ "" | default(range(3) | join(","), true) }}' };
     expect(await render('Result: {{ output }}', vars)).toBe('Result: 0,1,2');
