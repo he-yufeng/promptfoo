@@ -91,7 +91,11 @@ function lookupSegment(node: unknown): string | undefined {
 }
 
 const rendererGlobals = new Set(['env', 'range', 'cycler', 'joiner']);
-type RenderInputs = { vars: Record<string, unknown>; assigned?: Set<string>; hasCall?: boolean };
+type RenderInputs = {
+  vars: Record<string, unknown>;
+  assigned?: Set<string>;
+  loopsBeforeCall?: Set<NunjucksAstNode>;
+};
 type ReferenceMode = 'inputs' | 'references' | RenderInputs;
 type VariableReference = { root: string; path: string; plainIterable?: boolean };
 
@@ -130,8 +134,12 @@ function isExistenceTest(node: NunjucksAstNode): boolean {
 // length even through an alias, so detect them without evaluating the template.
 function scanRenderEffects(root: NunjucksAstNode) {
   const assigned = new Set<string>();
+  // Visit top-level statements in order. A loop checks its array before calls
+  // in either branch, but a nested loop may run again after such a call.
+  const statements = childrenOf(root);
+  const loopsBeforeCall = new Set(statements.filter((node) => node.typename === 'For'));
+  const pending: unknown[] = statements.reverse();
   let hasCall = false;
-  const pending: unknown[] = [root];
   while (pending.length) {
     const node = pending.pop();
     if (Array.isArray(node)) {
@@ -144,13 +152,15 @@ function scanRenderEffects(root: NunjucksAstNode) {
         pending.push(node.body); // Capture bodies are absent from Set.fields.
       } else if (node.typename === 'FunCall') {
         hasCall = true;
+      } else if (hasCall && node.typename === 'For') {
+        loopsBeforeCall.delete(node);
       }
       for (const field of node.fields ?? []) {
         pending.push(node[field]);
       }
     }
   }
-  return { assigned, hasCall };
+  return { assigned, loopsBeforeCall: hasCall ? loopsBeforeCall : undefined };
 }
 
 // Only read literals and direct input data. Never invoke a getter or mistake
@@ -271,8 +281,10 @@ function renderBranches(node: NunjucksAstNode, inputs: RenderInputs, scope: Set<
 
 // Check both branches unless the renderer knows the array length without iterating.
 function loopBranches(node: NunjucksAstNode, mode: ReferenceMode, scope: Set<string>) {
-  const input =
-    typeof mode === 'object' && !mode.hasCall ? knownInput(node.arr, mode, scope) : undefined;
+  if (typeof mode !== 'object' || mode.loopsBeforeCall?.has(node) === false) {
+    return node;
+  }
+  const input = knownInput(node.arr, mode, scope);
   if (!Array.isArray(input)) {
     return node;
   }

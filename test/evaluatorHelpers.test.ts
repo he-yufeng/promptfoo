@@ -139,6 +139,28 @@ describe('rendering', () => {
     expect(await render('{{ output }}', { output, values: [] })).toBe(expected);
   });
 
+  it('checks a call in a loop body only when the array is nonempty', async () => {
+    const output =
+      '{% for x in values %}{{ x | replace("A", labels.shift()) }}{% else %}none{% endfor %}';
+    expect(await render('{{ output }}', { output, values: [] })).toBe('none');
+    expect(await render('{{ output }}', { output, values: ['A'] })).toBe(output);
+    expect(await render('{{ output }}', { output, values: ['A'], labels: ['C'] })).toBe('C');
+  });
+
+  it('skips the empty loop body even with a call in the else branch', async () => {
+    const output =
+      '{% for x in values %}{{ x | replace("A", replacement) }}{% else %}{{ optional is undefined() }}{% endfor %}';
+    expect(await render('{{ output }}', { output, values: [] })).toBe('true');
+  });
+
+  it('checks both branches of a nested loop that can repeat after a call', async () => {
+    const output =
+      '{% for y in rows %}{% for x in values %}{{ values.shift() }}{% else %}{{ note | trim }}{% endfor %}{% endfor %}';
+    const values = ['A'];
+    expect(await render('{{ output }}', { output, rows: ['A', 'B'], values })).toBe(output);
+    expect(values).toEqual(['A']);
+  });
+
   it('checks only the active branch of a loop over a supplied array', async () => {
     const output =
       '{% for x in values %}{{ x | replace("A", replacement) }}{% else %}{{ fallback | trim }}{% endfor %}';
